@@ -20,6 +20,14 @@ import {
   saveSettings,
   type Settings,
 } from './storage.ts'
+import {
+  CASSETTE_PRESETS,
+  CHAINRING_PRESETS,
+  gearRatio,
+  toWheelRevolutions,
+  toWheelRpm,
+  type MeasureMode,
+} from './drivetrain.ts'
 import { WHEEL_PRESETS, speedKmh } from './wheel.ts'
 
 const app = document.querySelector<HTMLDivElement>('#app')!
@@ -37,8 +45,10 @@ app.innerHTML = `
 
   <section class="panel active" data-panel="live">
     <p class="hint">
-      Colle une <strong>bande claire</strong> (scotch blanc / fluo) sur la jante
-      ou un rayon. Cadre la roue, place le cadre vert sur le passage du marqueur.
+      Colle une <strong>bande claire</strong> sur un pignon de la <strong>cassette</strong>
+      (ou un rayon proche). Place le cadre vert sur le passage du marqueur.
+      La vitesse est calculée à partir des <strong>tours de cassette</strong>
+      (+ braquet si tu comptes le pédalier).
     </p>
     <div class="camera-shell rear" id="camera-shell">
       <video id="video" playsinline muted></video>
@@ -60,7 +70,7 @@ app.innerHTML = `
         <div class="value" id="speed">0<span class="unit">km/h</span></div>
       </div>
       <div class="metric">
-        <div class="label">RPM</div>
+        <div class="label" id="rpm-label">RPM cassette</div>
         <div class="value" id="rpm" style="font-size:2.6rem">0</div>
       </div>
       <div class="metric">
@@ -71,8 +81,9 @@ app.innerHTML = `
     <div class="row-stats">
       <div class="stat"><span class="k">Temps</span><span class="v" id="time">0:00</span></div>
       <div class="stat"><span class="k">Distance</span><span class="v" id="dist">0.00</span></div>
-      <div class="stat"><span class="k">Tours</span><span class="v" id="revs">0</span></div>
+      <div class="stat"><span class="k" id="revs-label">Tours cassette</span><span class="v" id="revs">0</span></div>
     </div>
+    <div class="goal-note" id="gear-note">Braquet —</div>
     <div class="goal-note" id="goal-note">Objectif non défini</div>
     <div class="controls">
       <button class="btn" type="button" id="btn-camera">Ouvrir caméra</button>
@@ -85,7 +96,23 @@ app.innerHTML = `
 
   <section class="panel" data-panel="setup">
     <div class="field">
-      <label for="preset">Taille de roue</label>
+      <label for="measure-mode">Ce que la caméra compte</label>
+      <select id="measure-mode">
+        <option value="cassette">Tours de cassette (recommandé)</option>
+        <option value="crank">Tours de pédalier (cadence)</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="chainring">Plateau (dents)</label>
+      <select id="chainring"></select>
+    </div>
+    <div class="field">
+      <label for="cassette">Pignon cassette engagé (dents)</label>
+      <select id="cassette"></select>
+    </div>
+    <p class="hint" id="gear-hint">Braquet —</p>
+    <div class="field">
+      <label for="preset">Taille de roue (pour convertir tours → km/h)</label>
       <select id="preset"></select>
     </div>
     <div class="field">
@@ -191,6 +218,13 @@ const els = {
   signalThreshold: must('#signal-threshold'),
   qualityFill: must('#quality-fill'),
   goalNote: must('#goal-note'),
+  gearNote: must('#gear-note'),
+  rpmLabel: must('#rpm-label'),
+  revsLabel: must('#revs-label'),
+  measureMode: must<HTMLSelectElement>('#measure-mode'),
+  chainring: must<HTMLSelectElement>('#chainring'),
+  cassette: must<HTMLSelectElement>('#cassette'),
+  gearHint: must('#gear-hint'),
   preset: must<HTMLSelectElement>('#preset'),
   circ: must<HTMLInputElement>('#circ'),
   threshold: must<HTMLInputElement>('#threshold'),
@@ -242,6 +276,18 @@ for (const p of WHEEL_PRESETS) {
   opt.textContent = `${p.label} (${p.circumferenceMm} mm)`
   els.preset.append(opt)
 }
+for (const n of CHAINRING_PRESETS) {
+  const opt = document.createElement('option')
+  opt.value = String(n)
+  opt.textContent = `${n} dents`
+  els.chainring.append(opt)
+}
+for (const n of CASSETTE_PRESETS) {
+  const opt = document.createElement('option')
+  opt.value = String(n)
+  opt.textContent = `${n} dents`
+  els.cassette.append(opt)
+}
 
 els.preset.addEventListener('change', () => {
   const preset = WHEEL_PRESETS.find((p) => p.id === els.preset.value)
@@ -249,6 +295,10 @@ els.preset.addEventListener('change', () => {
     els.circ.value = String(preset.circumferenceMm)
   }
 })
+
+els.measureMode.addEventListener('change', refreshGearUi)
+els.chainring.addEventListener('change', refreshGearUi)
+els.cassette.addEventListener('change', refreshGearUi)
 
 els.threshold.addEventListener('input', () => {
   const v = Number(els.threshold.value)
@@ -271,6 +321,7 @@ document.querySelector('#btn-save-settings')!.addEventListener('click', () => {
     presetId: els.preset.value,
     circumferenceMm: Number(els.circ.value) || 2105,
   }
+  settings.drivetrain = readDrivetrainFromUi()
   settings.detector = { ...detector.config }
   settings.roi = { ...detector.roi }
   settings.smoothing = els.smoothing.value as Settings['smoothing']
@@ -283,6 +334,7 @@ document.querySelector('#btn-save-settings')!.addEventListener('click', () => {
   void saveSettings(settings)
   setStatus('Réglages enregistrés', 'ok')
   refreshGoalNote()
+  refreshGearUi()
 })
 
 els.importJson.addEventListener('change', async () => {
@@ -441,9 +493,14 @@ function onRevolution(now: number): void {
   setTimeout(() => els.roiBox.classList.remove('hit'), 120)
 
   if (recorder.isRunning) {
-    const rpm = computeRpm(now)
+    const detectedRpm = computeDetectedRpm(now)
+    const wheelRpm = toWheelRpm(detectedRpm, settings.drivetrain)
+    const wheelRevs = toWheelRevolutions(
+      rpmEngine.totalRevolutions(),
+      settings.drivetrain,
+    )
     const q = computeQualityScore(now)
-    recorder.maybeSample(now, rpm, rpmEngine.totalRevolutions(), q, zoneForRpm(rpm))
+    recorder.maybeSample(now, wheelRpm, wheelRevs, q, zoneForRpm(wheelRpm))
   }
 }
 
@@ -458,9 +515,10 @@ els.btnStart.addEventListener('click', () => {
     presetId: els.preset.value,
     circumferenceMm: Number(els.circ.value) || 2105,
   }
+  settings.drivetrain = readDrivetrainFromUi()
   rpmEngine.reset()
   detector.reset()
-  recorder.start(settings.wheel)
+  recorder.start(settings.wheel, settings.drivetrain)
   goalDone = false
   lastZone = -1
   els.btnStart.disabled = true
@@ -495,25 +553,27 @@ els.btnStop.addEventListener('click', () => {
 
 function updateUi(signal: number): void {
   const now = performance.now()
-  const rpm = computeRpm(now)
+  const detectedRpm = computeDetectedRpm(now)
+  const wheelRpm = toWheelRpm(detectedRpm, settings.drivetrain)
   const circ = Number(els.circ.value) || settings.wheel.circumferenceMm
-  const speed = speedKmh(rpm, circ)
-  const revs = rpmEngine.totalRevolutions()
+  const speed = speedKmh(wheelRpm, circ)
+  const detectedRevs = rpmEngine.totalRevolutions()
+  const wheelRevs = toWheelRevolutions(detectedRevs, settings.drivetrain)
   const preview = recorder.isRunning
-    ? recorder.currentPreview(rpm, revs)
+    ? recorder.currentPreview(wheelRpm, wheelRevs)
     : {
         t: 0,
-        rpm,
+        rpm: wheelRpm,
         speedKmh: speed,
-        distanceM: (revs * circ) / 1000,
-        revolutions: revs,
+        distanceM: (wheelRevs * circ) / 1000,
+        revolutions: wheelRevs,
       }
 
   els.speed.innerHTML = `${preview.speedKmh.toFixed(1)}<span class="unit">km/h</span>`
-  els.rpm.textContent = preview.rpm.toFixed(0)
+  els.rpm.textContent = detectedRpm.toFixed(0)
   els.signal.textContent = signal.toFixed(0)
   els.signalFill.style.width = `${clamp(signal / 255, 0, 1) * 100}%`
-  els.revs.textContent = String(preview.revolutions)
+  els.revs.textContent = String(detectedRevs)
   els.dist.textContent = (preview.distanceM / 1000).toFixed(2)
   els.time.textContent = formatTime(
     recorder.isRunning ? recorder.elapsedMs() : 0,
@@ -523,7 +583,7 @@ function updateUi(signal: number): void {
   const quality = computeQualityScore(now)
   qualityEma = qualityEma * 0.85 + quality * 0.15
   els.qualityFill.style.width = `${qualityEma}%`
-  handleZoneAlerts(rpm)
+  handleZoneAlerts(wheelRpm)
   updateGoalProgress(preview.distanceM / 1000, recorder.elapsedMs())
 }
 
@@ -641,12 +701,16 @@ async function bootstrap(): Promise<void> {
   hydrateSettingsUi()
   updateUi(0)
   refreshGoalNote()
+  refreshGearUi()
   setStatus('Prêt', 'ok')
 }
 
 function hydrateSettingsUi(): void {
   els.preset.value = settings.wheel.presetId
   els.circ.value = String(settings.wheel.circumferenceMm)
+  els.measureMode.value = settings.drivetrain.measureMode
+  els.chainring.value = String(settings.drivetrain.chainringTeeth)
+  els.cassette.value = String(settings.drivetrain.cassetteTeeth)
   els.threshold.value = String(settings.detector.threshold)
   els.thresholdVal.textContent = String(settings.detector.threshold)
   els.mode.value = settings.detector.mode
@@ -661,7 +725,34 @@ function hydrateSettingsUi(): void {
   els.signalThreshold.style.left = `${(settings.detector.threshold / 255) * 100}%`
 }
 
-function computeRpm(now: number): number {
+function readDrivetrainFromUi() {
+  return {
+    measureMode: els.measureMode.value as MeasureMode,
+    chainringTeeth: Number(els.chainring.value) || 50,
+    cassetteTeeth: Number(els.cassette.value) || 16,
+  }
+}
+
+function refreshGearUi(): void {
+  if (!settingsReady) return
+  const dt = readDrivetrainFromUi()
+  settings.drivetrain = dt
+  const ratio = gearRatio(dt.chainringTeeth, dt.cassetteTeeth)
+  const text = `Braquet ${dt.chainringTeeth}/${dt.cassetteTeeth} = ${ratio.toFixed(2)}`
+  els.gearNote.textContent = text
+  els.gearHint.textContent =
+    dt.measureMode === 'cassette'
+      ? `${text} — 1 tour cassette = 1 tour roue`
+      : `${text} — 1 tour pédalier = ${ratio.toFixed(2)} tours roue`
+  els.rpmLabel.textContent =
+    dt.measureMode === 'cassette' ? 'RPM cassette' : 'Cadence'
+  els.revsLabel.textContent =
+    dt.measureMode === 'cassette' ? 'Tours cassette' : 'Tours pédales'
+  els.btnTap.textContent =
+    dt.measureMode === 'cassette' ? '+1 tour cassette' : '+1 tour pédale'
+}
+
+function computeDetectedRpm(now: number): number {
   const window = smoothingToWindowMs(settings.smoothing)
   return rpmEngine.rpmForWindow(window, now)
 }

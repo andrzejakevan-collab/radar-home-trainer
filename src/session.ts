@@ -1,5 +1,7 @@
 /** Session d'entraînement + résumé. */
 
+import type { DrivetrainConfig } from './drivetrain.ts'
+import { DEFAULT_DRIVETRAIN } from './drivetrain.ts'
 import { distanceM, speedKmh, type WheelConfig } from './wheel.ts'
 
 export type Sample = {
@@ -29,6 +31,7 @@ export type Session = {
   startedAt: string
   endedAt?: string
   wheel: WheelConfig
+  drivetrain?: DrivetrainConfig
   samples: Sample[]
   summary: SessionSummary
   meta?: {
@@ -47,6 +50,7 @@ export class SessionRecorder {
   private pauseAccumMs = 0
   private pauseStartedMs = 0
   private wheel: WheelConfig = { presetId: '700x25', circumferenceMm: 2105 }
+  private drivetrain: DrivetrainConfig = structuredClone(DEFAULT_DRIVETRAIN)
   private lastSampleAt = 0
 
   get isRunning(): boolean {
@@ -57,8 +61,9 @@ export class SessionRecorder {
     return this.paused
   }
 
-  start(wheel: WheelConfig): void {
+  start(wheel: WheelConfig, drivetrain: DrivetrainConfig = DEFAULT_DRIVETRAIN): void {
     this.wheel = wheel
+    this.drivetrain = { ...drivetrain }
     this.startedAtMs = performance.now()
     this.startedAtIso = new Date().toISOString()
     this.samples = []
@@ -123,6 +128,7 @@ export class SessionRecorder {
       startedAt: this.startedAtIso,
       endedAt,
       wheel: this.wheel,
+      drivetrain: this.drivetrain,
       samples: this.samples,
       summary: summarize(this.samples, durationMs),
     }

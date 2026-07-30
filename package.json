@@ -1,14 +1,25 @@
 {
-  "name": "radar",
+  "name": "radar-home-trainer",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
+  "description": "Local camera-based cassette RPM / speed tracker for indoor bike trainers",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview --host",
-    "launch": "node scripts/launch-radar.mjs"
+    "launch": "node scripts/launch-radar.mjs",
+    "build:exe": "pkg scripts/desktop-launcher.cjs --targets node18-win-x64 --output dist/RadarLauncher.exe"
   },
+  "keywords": [
+    "cycling",
+    "home-trainer",
+    "cassette",
+    "rpm",
+    "vite",
+    "camera"
+  ],
+  "license": "MIT",
   "devDependencies": {
     "@vitejs/plugin-basic-ssl": "^2.1.0",
     "pkg": "^5.8.1",

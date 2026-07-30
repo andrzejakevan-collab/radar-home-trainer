@@ -1,74 +1,97 @@
-# Radar — home trainer
+# Radar — home trainer speed via camera
 
-App locale pour Pixel / Android : compte les tours de roue via la **caméra**, convertit en **vitesse** avec la circonférence, enregistre les séances.
+Local web app for Android phones (Pixel/Chrome): count **cassette revolutions** with the phone camera, convert to **speed** using wheel circumference + gearing, and save sessions offline.
 
-## Nouveautés
+100% local — data stays in the browser (`IndexedDB`). No cloud.
 
-- Auto-calibration du seuil (8 secondes)
-- Lissage RPM (instant, 3s, 5s, 10s)
-- Score de qualité du tracking (barre live)
-- Zones RPM + alertes (son / vibration)
-- Objectif séance (durée ou distance)
-- Historique enrichi (qualité moyenne + temps en zones)
-- Dashboard 7 jours + comparaison dernière/précédente
-- Exports CSV, JSON, TCX et FIT
-- Auto-suivi ROI (cadre qui suit légèrement le marqueur)
-- Persistance en **IndexedDB** (migration automatique depuis `localStorage`)
+## Features
 
-## Prérequis matériel
+- Camera marker detection (ROI + threshold + auto-calibration)
+- Cassette-based measurement (optional crank/cadence mode)
+- Gear settings: chainring / cassette cog
+- Live speed, RPM, distance, quality score
+- Smoothing, training zones, goals, haptics/beeps
+- Session history, weekly dashboard, sparklines
+- Export **CSV / JSON / TCX / FIT**
+- Windows launcher with **QR code** for phone access over LAN HTTPS
 
-- Téléphone Android (Pixel) + Chrome
-- Home trainer
-- **Scotch blanc ou fluo** collé sur la jante / un rayon (1 marqueur = 1 tour)
+## Requirements
 
-## Lancer en local (PC)
+- PC with Node.js 18+ (NVM supported)
+- Android phone + Chrome on the same Wi‑Fi
+- Indoor trainer / bike
+- Bright tape marker on a **cassette cog** (recommended)
+
+## Quick start
 
 ```bash
 npm install
 npm run dev
 ```
 
-### Sans terminal (double-clic)
+Open the Network HTTPS URL shown by Vite (example: `https://192.168.x.x:5173`).
 
-- Double-clique `Lancer-Radar.vbs`
-- Une petite page launcher s'ouvre avec:
-  - bouton ouverture PC
-  - URL réseau
-  - QR code vers l'URL locale actuelle
-- Pour arrêter: double-clique `Arreter-Radar.vbs`
+On the phone:
 
-Vite démarre en **HTTPS** (certificat auto-signé) et écoute sur le réseau local.
+1. Accept the self-signed certificate warning (Advanced → Continue)
+2. Allow camera access
+3. Place the green ROI on the marker path
+4. Run **Auto-calibrate 8s**, then start a session
 
-Sur le Pixel (même Wi‑Fi) :
+> Camera requires HTTPS. Plain `http://192.168…` will not work.
 
-1. Ouvre l’URL affichée du type `https://192.168.x.x:5173`
-2. Accepte l’avertissement de certificat (« Avancé » → continuer)
-3. Autorise la caméra
-
-> La caméra exige un contexte sécurisé (HTTPS). `http://192.168…` ne marchera pas.
-
-### Alternative USB (sans Wi‑Fi)
+### USB alternative
 
 ```bash
 adb reverse tcp:5173 tcp:5173
 ```
 
-Puis sur le Pixel : `https://localhost:5173` (ou `http://localhost:5173` selon le navigateur).
+Then open `https://localhost:5173` on the phone.
 
-## Utilisation
+## Windows launcher (no terminal)
 
-1. Colle le marqueur sur la roue
-2. **Réglages** → choisis la taille de roue (ou mm)
-3. **Live** → Ouvrir caméra, place le cadre vert où le marqueur passe
-4. Pédale lentement, puis lance **Auto-calibrer 8s** (ou ajuste le seuil à la main)
-5. **Démarrer** la séance → **Stop & sauver**
-6. Onglet **Data** → dashboard hebdo + exports CSV / JSON / TCX / FIT
-7. Sur PC, utilise **Importer JSON(s)** pour charger d'anciennes courses exportées
+```bash
+npm run launch
+```
 
-Bouton **+1 tour (manuel)** pour tester sans caméra.
+Or double-click:
 
-## Formule
+- `Lancer-Radar.vbs` — start server + open launcher page (QR)
+- `Arreter-Radar.vbs` — stop process on port 5173
 
-`vitesse km/h = RPM × (circonférence_mm / 1000) × 60 / 1000`
+Build a standalone `.exe`:
 
-Tout reste sur l’appareil (`IndexedDB`) — pas de cloud.
+```bash
+npm run build:exe
+```
+
+Output: `dist/RadarLauncher.exe`  
+Keep the repo locally (`npm install` once). The exe discovers the project folder automatically and remembers it in `%USERPROFILE%\.radar-launcher\project-root.txt`.
+
+## Measurement model
+
+Default mode counts **cassette revolutions**:
+
+- 1 cassette rev = 1 wheel rev
+- `speed_kmh = cassette_rpm × (circumference_mm / 1000) × 60 / 1000`
+
+Optional **crank** mode:
+
+- `wheel_rpm = cadence × (chainring_teeth / cassette_teeth)`
+
+## Scripts
+
+| Command | Description |
+|---|---|
+| `npm run dev` | HTTPS Vite server on LAN |
+| `npm run build` | Typecheck + production build |
+| `npm run launch` | Launcher page + QR + server |
+| `npm run build:exe` | Package Windows exe launcher |
+
+## Privacy
+
+Sessions and settings stay on-device in IndexedDB. Exports are generated locally.
+
+## License
+
+MIT

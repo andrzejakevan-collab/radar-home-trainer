@@ -1,11 +1,12 @@
 /** Persistance locale: IndexedDB + migration localStorage. */
 
 import type { DetectorConfig, RoiNorm } from './detector.ts'
+import { DEFAULT_DRIVETRAIN, type DrivetrainConfig } from './drivetrain.ts'
 import type { Session } from './session.ts'
 import type { WheelConfig } from './wheel.ts'
 
 const SESSIONS_KEY = 'radar.sessions.v1'
-const SETTINGS_KEY = 'radar.settings.v2'
+const SETTINGS_KEY = 'radar.settings.v3'
 const DB_NAME = 'radar-db'
 const DB_VERSION = 1
 const STORE_META = 'meta'
@@ -13,6 +14,7 @@ const STORE_SESSIONS = 'sessions'
 
 export type Settings = {
   wheel: WheelConfig
+  drivetrain: DrivetrainConfig
   detector: DetectorConfig
   roi: RoiNorm
   smoothing: 'instant' | '3s' | '5s' | '10s'
@@ -26,6 +28,7 @@ export type Settings = {
 
 export const DEFAULT_SETTINGS: Settings = {
   wheel: { presetId: '700x25', circumferenceMm: 2105 },
+  drivetrain: structuredClone(DEFAULT_DRIVETRAIN),
   detector: { threshold: 140, mode: 'luma', invert: false },
   roi: { x: 0.5, y: 0.5, w: 0.12, h: 0.18 },
   smoothing: '5s',
@@ -47,8 +50,29 @@ export async function initStorage(): Promise<void> {
 export async function loadSettings(): Promise<Settings> {
   const db = await openDb()
   const stored = await idbGet<Settings>(db, STORE_META, SETTINGS_KEY)
-  if (!stored) return structuredClone(DEFAULT_SETTINGS)
-  return { ...structuredClone(DEFAULT_SETTINGS), ...stored }
+  if (!stored) {
+    // Migration douce depuis v2
+    const legacy = await idbGet<Partial<Settings>>(db, STORE_META, 'radar.settings.v2')
+    if (legacy) {
+      return {
+        ...structuredClone(DEFAULT_SETTINGS),
+        ...legacy,
+        drivetrain: {
+          ...structuredClone(DEFAULT_DRIVETRAIN),
+          ...(legacy as { drivetrain?: DrivetrainConfig }).drivetrain,
+        },
+      }
+    }
+    return structuredClone(DEFAULT_SETTINGS)
+  }
+  return {
+    ...structuredClone(DEFAULT_SETTINGS),
+    ...stored,
+    drivetrain: {
+      ...structuredClone(DEFAULT_DRIVETRAIN),
+      ...stored.drivetrain,
+    },
+  }
 }
 
 export async function saveSettings(settings: Settings): Promise<void> {
