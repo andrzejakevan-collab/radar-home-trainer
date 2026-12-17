@@ -7,6 +7,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "test": "node --test \"tests/*.test.ts\"",
     "preview": "vite preview --host",
     "launch": "node scripts/launch-radar.mjs",
     "build:exe": "pkg scripts/desktop-launcher.cjs --targets node18-win-x64 --output dist/RadarLauncher.exe"
